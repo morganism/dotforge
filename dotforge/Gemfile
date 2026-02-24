@@ -1,0 +1,19 @@
+# frozen_string_literal: true
+source 'https://rubygems.org'
+
+ruby '>= 3.0'
+
+gem 'sinatra',       '~> 4.0'
+gem 'sinatra-contrib','~> 4.0'
+gem 'puma',          '~> 6.0'
+gem 'sqlite3',       '~> 2.0'
+gem 'faraday',       '~> 2.0'   # HTTP for webhooks
+gem 'listen',        '~> 3.9'   # Filesystem watching
+gem 'chronic',       '~> 0.10'  # Natural language time parsing
+gem 'git',           '~> 2.0'   # Git operations
+gem 'tty-command',   '~> 0.10'  # Shell command runner
+gem 'rake'
+
+group :development do
+  gem 'rerun'
+end

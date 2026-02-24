@@ -1,0 +1,97 @@
+# frozen_string_literal: true
+# Rakefile — DotForge tasks
+
+$LOAD_PATH.unshift(File.join(File.dirname(__FILE__), 'lib'))
+
+desc 'Start DotForge server'
+task :start do
+  port = ENV.fetch('DOTFORGE_PORT', 4567)
+  exec "bundle exec ruby dotforge.rb -p #{port}"
+end
+
+desc 'Start with reloader (development)'
+task :dev do
+  exec 'bundle exec rerun --background --ignore "*.db" -- ruby dotforge.rb'
+end
+
+desc 'Bootstrap this machine (dry run)'
+task :'bootstrap:dry' do
+  require_relative 'lib/config_manager'
+  require_relative 'lib/bootstrap_manager'
+  require_relative 'lib/db'
+
+  config = DotForge::ConfigManager.new
+  bm     = DotForge::BootstrapManager.new(config: config.config)
+  bm.run!(dry_run: true) do |result|
+    status_icon = { passed: '✓', skipped: '—', failed: '✗', dry_run: '◈' }[result[:status].to_sym] || '○'
+    puts "#{status_icon} #{result[:name]}: #{result[:output] || result[:error] || result[:status]}"
+  end
+end
+
+desc 'Bootstrap this machine (for real)'
+task :bootstrap do
+  require_relative 'lib/config_manager'
+  require_relative 'lib/bootstrap_manager'
+  require_relative 'lib/db'
+
+  config = DotForge::ConfigManager.new
+  bm     = DotForge::BootstrapManager.new(config: config.config)
+  puts "Running #{bm.steps.size} bootstrap steps on #{`hostname`.strip}..."
+  bm.run! do |result|
+    status_icon = { passed: '✓', skipped: '—', failed: '✗' }[result[:status].to_sym] || '○'
+    color = result[:status] == :passed ? "\033[32m" : (result[:status] == :failed ? "\033[31m" : "\033[33m")
+    puts "#{color}#{status_icon}\033[0m #{result[:name]}"
+    puts "  #{result[:output]}" if result[:output] && !result[:output].empty?
+    puts "  \033[31m#{result[:error]}\033[0m" if result[:error] && !result[:error].empty?
+  end
+  puts "\nDone. #{bm.status.inspect}"
+end
+
+desc 'Create a timestamped tag'
+task :tag, [:comment] do |_t, args|
+  require_relative 'lib/config_manager'
+  require_relative 'lib/tagger'
+  require_relative 'lib/db'
+
+  config = DotForge::ConfigManager.new
+  tagger = DotForge::Tagger.new(repo_path: config.repo_path)
+  result = tagger.tag!(comment: args[:comment])
+  if result[:success]
+    puts "Tagged: #{result[:tag_name]} @ #{result[:sha][0..7]}"
+  else
+    $stderr.puts "Tag failed: #{result[:error]}"
+    exit 1
+  end
+end
+
+desc 'Show current git status'
+task :status do
+  require_relative 'lib/config_manager'
+  require_relative 'lib/git_monitor'
+  require_relative 'lib/db'
+
+  config  = DotForge::ConfigManager.new
+  monitor = DotForge::GitMonitor.new(repo_path: config.repo_path, config: config.config)
+  st      = monitor.status
+
+  puts "Branch:        #{st[:branch]}"
+  puts "Remote ahead:  #{st[:remote_ahead]}"
+  puts "Local changed: #{st[:local_changed]}"
+  puts "Remote files:  #{(st[:remote_files] || []).join(', ').then { |s| s.empty? ? 'none' : s }}"
+  puts "Local files:   #{(st[:local_files]  || []).join(', ').then { |s| s.empty? ? 'none' : s }}"
+  ci = st[:last_commit]
+  puts "Last commit:   #{ci[:sha]&.slice(0, 8)} — #{ci[:subject]} (#{ci[:relative]})" if ci && !ci.empty?
+end
+
+desc 'Purge old logs'
+task :'logs:purge', [:days] do |_t, args|
+  require_relative 'lib/db'
+  days = (args[:days] || 30).to_i
+  DotForge::DB.instance.log_purge(older_than_days: days)
+  puts "Purged logs older than #{days} days"
+end
+
+desc 'Install gems'
+task :install do
+  exec 'bundle install'
+end
