@@ -1,94 +1,175 @@
 # frozen_string_literal: true
-# Rakefile — DotForge tasks
-
+# Rakefile — DotForge tasks (daemon-aware)
 $LOAD_PATH.unshift(File.join(File.dirname(__FILE__), 'lib'))
 
-desc 'Start DotForge server'
-task :start do
-  port = ENV.fetch('DOTFORGE_PORT', 4567)
-  exec "bundle exec ruby dotforge.rb -p #{port}"
+# ── Daemon tasks ──────────────────────────────────────────────────────────────
+namespace :daemon do
+  desc 'Start DotForge daemon'
+  task :start, [:port] do |_, args|
+    require_relative 'lib/daemon'
+    port = (args[:port] || ENV.fetch('DOTFORGE_PORT', 4567)).to_i
+    result = DotForge::Daemon.start!(port: port)
+    puts result[:success] ? "✓ #{result[:message]}" : "✗ #{result[:message]}"
+    exit 1 unless result[:success]
+  end
+
+  desc 'Stop DotForge daemon'
+  task :stop do
+    require_relative 'lib/daemon'
+    result = DotForge::Daemon.stop!
+    puts result[:success] ? "✓ #{result[:message]}" : "✗ #{result[:message]}"
+  end
+
+  desc 'Restart DotForge daemon'
+  task :restart do
+    require_relative 'lib/daemon'
+    result = DotForge::Daemon.restart!
+    puts result[:success] ? "✓ #{result[:message]}" : "✗ #{result[:message]}"
+  end
+
+  desc 'Reload config (SIGHUP)'
+  task :reload do
+    require_relative 'lib/daemon'
+    result = DotForge::Daemon.reload!
+    puts result[:success] ? "✓ #{result[:message]}" : "✗ #{result[:message]}"
+  end
+
+  desc 'Show daemon status'
+  task :status do
+    require_relative 'lib/daemon'
+    st = DotForge::Daemon.status
+    if st[:running]
+      puts "● DotForge running  PID=#{st[:pid]}  port=#{st[:port]}  uptime=#{st[:uptime_h]}"
+    else
+      puts "○ DotForge stopped"
+    end
+  end
+
+  desc 'Tail daemon log'
+  task :log, [:lines] do |_, args|
+    require_relative 'lib/daemon'
+    n = (args[:lines] || 50).to_i
+    lines = DotForge::Daemon.tail_log(lines: n)
+    lines.empty? ? puts('(no log)') : puts(lines.join("\n"))
+  end
+
+  desc 'Run in foreground (dev)'
+  task :fg do
+    require_relative 'lib/daemon'
+    DotForge::Daemon.start!(foreground: true)
+  end
 end
 
-desc 'Start with reloader (development)'
+# Aliases
+desc 'Start daemon'
+task start:    :'daemon:start'
+task stop:     :'daemon:stop'
+task restart:  :'daemon:restart'
+task status:   :'daemon:status'
+
+desc 'Run in foreground with reloader (dev)'
 task :dev do
-  exec 'bundle exec rerun --background --ignore "*.db" -- ruby dotforge.rb'
+  exec 'bundle exec rerun --background --ignore "*.db;*.pid;*.log" -- ruby dotforge.rb'
 end
 
-desc 'Bootstrap this machine (dry run)'
-task :'bootstrap:dry' do
-  require_relative 'lib/config_manager'
-  require_relative 'lib/bootstrap_manager'
-  require_relative 'lib/db'
+# ── Feature flag tasks ────────────────────────────────────────────────────────
+namespace :feature do
+  desc 'List feature flags (requires daemon)'
+  task :list do
+    require_relative 'lib/api_client'
+    client = DotForge::APIClient.new
+    flags  = client.features
+    flags.each do |f|
+      state = f['enabled'] ? "\e[32mon \e[0m" : "\e[31moff\e[0m"
+      puts "  #{f['enabled'] ? '●' : '○'} #{f['name'].ljust(22)} #{state}  [#{f['source']}]"
+    end
+  rescue => e
+    $stderr.puts "✗ #{e.message}"
+  end
 
-  config = DotForge::ConfigManager.new
-  bm     = DotForge::BootstrapManager.new(config: config.config)
-  bm.run!(dry_run: true) do |result|
-    status_icon = { passed: '✓', skipped: '—', failed: '✗', dry_run: '◈' }[result[:status].to_sym] || '○'
-    puts "#{status_icon} #{result[:name]}: #{result[:output] || result[:error] || result[:status]}"
+  desc 'Enable a feature flag'
+  task :enable, [:name] do |_, args|
+    require_relative 'lib/api_client'
+    DotForge::APIClient.new.feature_enable(args[:name])
+    puts "✓ Feature #{args[:name]} enabled"
+  end
+
+  desc 'Disable a feature flag'
+  task :disable, [:name] do |_, args|
+    require_relative 'lib/api_client'
+    DotForge::APIClient.new.feature_disable(args[:name])
+    puts "✓ Feature #{args[:name]} disabled"
   end
 end
 
-desc 'Bootstrap this machine (for real)'
-task :bootstrap do
-  require_relative 'lib/config_manager'
-  require_relative 'lib/bootstrap_manager'
-  require_relative 'lib/db'
-
-  config = DotForge::ConfigManager.new
-  bm     = DotForge::BootstrapManager.new(config: config.config)
-  puts "Running #{bm.steps.size} bootstrap steps on #{`hostname`.strip}..."
-  bm.run! do |result|
-    status_icon = { passed: '✓', skipped: '—', failed: '✗' }[result[:status].to_sym] || '○'
-    color = result[:status] == :passed ? "\033[32m" : (result[:status] == :failed ? "\033[31m" : "\033[33m")
-    puts "#{color}#{status_icon}\033[0m #{result[:name]}"
-    puts "  #{result[:output]}" if result[:output] && !result[:output].empty?
-    puts "  \033[31m#{result[:error]}\033[0m" if result[:error] && !result[:error].empty?
+# ── Sync tasks ────────────────────────────────────────────────────────────────
+namespace :sync do
+  desc 'Pull remote changes'
+  task :pull do
+    require_relative 'lib/api_client'
+    result = DotForge::APIClient.new.pull
+    puts result['success'] ? '✓ Pulled' : "✗ #{result['error']}"
+  rescue => e
+    $stderr.puts "✗ #{e.message}"
   end
-  puts "\nDone. #{bm.status.inspect}"
+
+  desc 'Show git status'
+  task :status do
+    require_relative 'lib/api_client'
+    st = DotForge::APIClient.new.git_status
+    puts "Branch:  #{st['branch']}"
+    puts "Remote:  #{st['remote_ahead'] ? '⬆ ahead' : '✓ up to date'}"
+    puts "Local:   #{st['local_changed'] ? '● changes' : '✓ clean'}"
+  rescue => e
+    $stderr.puts "✗ #{e.message}"
+  end
 end
 
-desc 'Create a timestamped tag'
-task :tag, [:comment] do |_t, args|
-  require_relative 'lib/config_manager'
-  require_relative 'lib/tagger'
-  require_relative 'lib/db'
-
-  config = DotForge::ConfigManager.new
-  tagger = DotForge::Tagger.new(repo_path: config.repo_path)
-  result = tagger.tag!(comment: args[:comment])
-  if result[:success]
-    puts "Tagged: #{result[:tag_name]} @ #{result[:sha][0..7]}"
+# ── Tag tasks ─────────────────────────────────────────────────────────────────
+desc 'Create a timestamped tag: rake tag[comment]'
+task :tag, [:comment] do |_, args|
+  require_relative 'lib/api_client'
+  result = DotForge::APIClient.new.create_tag(comment: args[:comment])
+  if result.is_a?(Hash) && result['success']
+    puts "✓ Tagged: #{result['tag_name']}"
   else
-    $stderr.puts "Tag failed: #{result[:error]}"
-    exit 1
+    $stderr.puts "✗ #{result}"
   end
+rescue => e
+  $stderr.puts "✗ #{e.message}"
 end
 
-desc 'Show current git status'
-task :status do
-  require_relative 'lib/config_manager'
-  require_relative 'lib/git_monitor'
-  require_relative 'lib/db'
+# ── Bootstrap tasks ────────────────────────────────────────────────────────────
+namespace :bootstrap do
+  desc 'Bootstrap this machine (dry run)'
+  task :dry do
+    require_related 'lib/config_manager', 'lib/bootstrap_manager', 'lib/db'
+    run_bootstrap(dry_run: true)
+  end
 
-  config  = DotForge::ConfigManager.new
-  monitor = DotForge::GitMonitor.new(repo_path: config.repo_path, config: config.config)
-  st      = monitor.status
+  desc 'Bootstrap this machine'
+  task :run do
+    require_relative 'lib/config_manager'
+    require_relative 'lib/bootstrap_manager'
+    require_relative 'lib/db'
+    run_bootstrap(dry_run: false)
+  end
 
-  puts "Branch:        #{st[:branch]}"
-  puts "Remote ahead:  #{st[:remote_ahead]}"
-  puts "Local changed: #{st[:local_changed]}"
-  puts "Remote files:  #{(st[:remote_files] || []).join(', ').then { |s| s.empty? ? 'none' : s }}"
-  puts "Local files:   #{(st[:local_files]  || []).join(', ').then { |s| s.empty? ? 'none' : s }}"
-  ci = st[:last_commit]
-  puts "Last commit:   #{ci[:sha]&.slice(0, 8)} — #{ci[:subject]} (#{ci[:relative]})" if ci && !ci.empty?
-end
-
-desc 'Purge old logs'
-task :'logs:purge', [:days] do |_t, args|
-  require_relative 'lib/db'
-  days = (args[:days] || 30).to_i
-  DotForge::DB.instance.log_purge(older_than_days: days)
-  puts "Purged logs older than #{days} days"
+  def run_bootstrap(dry_run:)
+    config = DotForge::ConfigManager.new
+    bm     = DotForge::BootstrapManager.new(config: config.config)
+    label  = dry_run ? '[DRY RUN] ' : ''
+    puts "#{label}Running #{bm.steps.size} steps on #{`hostname`.strip}..."
+    bm.run!(dry_run: dry_run) do |r|
+      icon  = { passed: '✓', skipped: '—', failed: '✗', dry_run: '◈' }[r[:status]&.to_sym] || '○'
+      color = { passed: "\e[32m", failed: "\e[31m", skipped: "\e[33m" }[r[:status]&.to_sym] || ''
+      puts "  #{color}#{icon}\e[0m #{r[:name]}"
+      puts "    #{r[:output]}" if r[:output] && !r[:output].empty?
+      puts "    \e[31m#{r[:error]}\e[0m" if r[:error] && !r[:error].empty?
+    end
+    st = bm.status
+    puts "\nDone: #{st[:passed]} passed, #{st[:skipped]} skipped, #{st[:failed]} failed"
+  end
 end
 
 desc 'Install gems'

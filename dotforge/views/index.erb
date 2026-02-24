@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#FF7B00">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>DotForge</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap-grid.min.css">
+  <link rel="stylesheet" href="/css/dotforge.css">
+</head>
+<body>
+
+<div id="shell">
+
+  <!-- ── Topbar ─────────────────────────────────────────────────────────── -->
+  <header id="topbar">
+    <div class="brand" onclick="navigate('dashboard')" title="DotForge v2.0.0">
+      <div class="brand-icon">⬡</div>
+      DOTFORGE
+    </div>
+
+    <div id="daemon-badge" class="daemon-badge daemon-unknown" title="Daemon status">
+      <span class="daemon-dot"></span>
+      <span id="daemon-label">connecting…</span>
+    </div>
+
+    <div class="topbar-meta">
+      <span class="meta-item">
+        <span class="label">host</span>
+        <span class="value" id="meta-host">—</span>
+      </span>
+      <span class="meta-item">
+        <span class="label">branch</span>
+        <span class="value" id="meta-branch">—</span>
+      </span>
+      <span class="meta-item">
+        <span class="label">pid</span>
+        <span class="value" id="meta-pid">—</span>
+      </span>
+      <span class="meta-item">
+        <span class="label">v</span>
+        <span class="value" id="meta-version">2.0</span>
+      </span>
+    </div>
+
+    <button class="btn-topbar" onclick="API.post('/api/sync/fetch').then(() => toast('Fetched', '', 'green'))">⬡ Fetch</button>
+    <button class="btn-topbar" onclick="pullNow()">⬇ Pull</button>
+  </header>
+
+  <!-- ── Sidebar ─────────────────────────────────────────────────────────── -->
+  <nav id="sidebar">
+    <div class="nav-section">
+      <div class="nav-section-label">Monitor</div>
+      <div class="nav-item active" data-page="dashboard" onclick="navigate('dashboard')">
+        <span class="nav-icon">⬡</span> Dashboard
+      </div>
+      <div class="nav-item" data-page="sync" data-feature="sync" onclick="navigate('sync')">
+        <span class="nav-icon">⟳</span> Sync
+        <span class="nav-badge" id="badge-sync">0</span>
+      </div>
+      <div class="nav-item" data-page="logs" data-feature="logs" onclick="navigate('logs')">
+        <span class="nav-icon">≡</span> Logs
+      </div>
+    </div>
+
+    <div class="nav-section">
+      <div class="nav-section-label">Manage</div>
+      <div class="nav-item" data-page="bootstrap" data-feature="bootstrap" onclick="navigate('bootstrap')">
+        <span class="nav-icon">⚙</span> Bootstrap
+      </div>
+      <div class="nav-item" data-page="tags" data-feature="tags" onclick="navigate('tags')">
+        <span class="nav-icon">◈</span> Tags
+      </div>
+      <div class="nav-item" data-page="config" data-feature="config" onclick="navigate('config')">
+        <span class="nav-icon">⬣</span> Config
+      </div>
+    </div>
+
+    <div class="nav-section">
+      <div class="nav-section-label">Integrations</div>
+      <div class="nav-item" data-page="webhooks" data-feature="webhooks" onclick="navigate('webhooks')">
+        <span class="nav-icon">⬡</span> Webhooks
+      </div>
+      <div class="nav-item" data-page="notifications" data-feature="notifications" onclick="navigate('notifications')">
+        <span class="nav-icon">◎</span> Notifications
+      </div>
+      <div class="nav-item" data-page="plugins" data-feature="plugins" onclick="navigate('plugins')">
+        <span class="nav-icon">◉</span> Plugins
+      </div>
+      <div class="nav-item" data-page="machines" data-feature="machines" onclick="navigate('machines')">
+        <span class="nav-icon">▣</span> Machines
+      </div>
+    </div>
+
+    <div class="nav-section">
+      <div class="nav-section-label">System</div>
+      <div class="nav-item" data-page="features" onclick="navigate('features')">
+        <span class="nav-icon">⬢</span> Features
+      </div>
+      <div class="nav-item" data-page="rubox" data-feature="rubox" onclick="navigate('rubox')">
+        <span class="nav-icon">💎</span> Rubox WASM
+      </div>
+    </div>
+  </nav>
+
+  <!-- ── Main ─────────────────────────────────────────────────────────── -->
+  <main id="main">
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Dashboard
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page active" id="page-dashboard">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Dashboard</div>
+          <div class="page-subtitle">Dotfiles synchronisation status</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary btn-sm" onclick="loadDashboard()">⟳ Refresh</button>
+        </div>
+      </div>
+
+      <!-- Daemon status banner (shown when daemon unreachable) -->
+      <div id="daemon-offline-banner" class="daemon-offline-banner" style="display:none">
+        <span class="banner-icon">○</span>
+        <span>DotForge daemon is not running. Start it with:</span>
+        <code>dotforge daemon start</code>
+        <span>or</span>
+        <code>bundle exec ruby dotforge.rb</code>
+      </div>
+
+      <div id="dashboard-content">
+        <div class="empty-state"><div class="spinner"></div></div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Sync
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-sync">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Sync</div>
+          <div class="page-subtitle">Pull remote changes · view diffs · manage conflicts</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary btn-sm" onclick="fetchDiff()">⬡ Diff</button>
+          <button class="btn btn-primary btn-sm" onclick="pullNow()">⬇ Pull</button>
+        </div>
+      </div>
+
+      <div class="grid-2 mb-16">
+        <div class="card">
+          <div class="card-title">Remote Ahead</div>
+          <div class="file-list" id="sync-remote-files">
+            <span class="muted mono" style="font-size:11px">Loading…</span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">Local Changes</div>
+          <div class="file-list" id="sync-local-files">
+            <span class="muted mono" style="font-size:11px">Loading…</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mb-16">
+        <div class="card-title">Diff Viewer</div>
+        <div style="display:flex; gap:8px; margin-bottom:10px; align-items:center;">
+          <input class="form-input" id="diff-file-input" placeholder="optional: filter by file path" style="max-width:320px">
+          <button class="btn btn-secondary btn-sm" onclick="fetchDiff(document.getElementById('diff-file-input').value)">Load</button>
+        </div>
+        <div class="diff-viewer" id="diff-viewer">
+          <div class="muted mono" style="padding:16px; font-size:11px">Click "Diff" to load changes</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Sync History</div>
+        <div id="sync-history-table">
+          <div class="empty-state"><div class="spinner"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Logs
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-logs">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Logs</div>
+          <div class="page-subtitle">Application event stream</div>
+        </div>
+        <div class="page-actions">
+          <select class="form-input" id="log-level-filter" onchange="loadLogs({level: this.value})" style="width:100px">
+            <option value="">ALL</option>
+            <option value="ERROR">ERROR</option>
+            <option value="WARN">WARN</option>
+            <option value="INFO">INFO</option>
+          </select>
+          <select class="form-input" id="log-component-filter" onchange="loadLogs({component: this.value})" style="width:160px">
+            <option value="">All Components</option>
+            <option value="git_monitor">git_monitor</option>
+            <option value="engine">engine</option>
+            <option value="notifier">notifier</option>
+            <option value="bootstrap">bootstrap</option>
+            <option value="plugins">plugins</option>
+            <option value="route_loader">route_loader</option>
+            <option value="webhooks.inbound">webhooks.inbound</option>
+            <option value="webhooks.outbound">webhooks.outbound</option>
+            <option value="tagger">tagger</option>
+          </select>
+          <button class="btn btn-secondary btn-sm" onclick="State.logPaused = !State.logPaused; toast(State.logPaused ? 'Log paused' : 'Log live', '', 'amber')">⏸ Pause</button>
+          <button class="btn btn-danger btn-sm" onclick="if(confirm('Purge logs older than 30 days?')) API.del('/api/logs').then(() => loadLogs())">🗑 Purge</button>
+          <button class="btn btn-secondary btn-sm" onclick="loadLogs()">⟳</button>
+        </div>
+      </div>
+      <div id="logs-content">
+        <div class="log-stream" id="log-stream"></div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Bootstrap
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-bootstrap">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Bootstrap</div>
+          <div class="page-subtitle">Fresh machine setup · symlink dotfiles · install tools</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary btn-sm" onclick="runBootstrap(true)">⬡ Dry Run</button>
+          <button class="btn btn-primary btn-sm" id="btn-bootstrap-run"
+            onclick="if(confirm('Run bootstrap on this machine?')) runBootstrap(false)">⚙ Run Bootstrap</button>
+        </div>
+      </div>
+      <div id="bootstrap-content">
+        <div class="card mb-16">
+          <div class="card-title">Steps Preview</div>
+          <div id="bootstrap-steps"><div class="empty-state"><div class="spinner"></div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Tags
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-tags">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Tags</div>
+          <div class="page-subtitle">Timestamp snapshots with optional comments</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary btn-sm" onclick="pushTags()">⬆ Push Tags</button>
+        </div>
+      </div>
+      <div class="card mb-16">
+        <div class="card-title">Create Tag</div>
+        <div style="display:flex; gap:8px; align-items:flex-end;">
+          <div class="form-group" style="flex:0 0 140px; margin:0">
+            <label class="form-label">Prefix</label>
+            <input class="form-input" id="tag-prefix" value="dotforge">
+          </div>
+          <div class="form-group" style="flex:1; margin:0">
+            <label class="form-label">Comment (optional)</label>
+            <input class="form-input" id="tag-comment" placeholder="e.g. before major refactor">
+          </div>
+          <button class="btn btn-primary" onclick="createTag()">◈ Tag Now</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">Tag History</div>
+        <div id="tags-list" style="display:flex; flex-wrap:wrap; gap:8px;">
+          <div class="empty-state"><div class="spinner"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Config
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-config">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Config</div>
+          <div class="page-subtitle">Edit dotforge.yml · changes hot-reload without restart</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary btn-sm" onclick="loadConfig()">⟳ Reload</button>
+          <button class="btn btn-primary btn-sm" onclick="saveConfig()">⬡ Save</button>
+        </div>
+      </div>
+      <div id="config-content">
+        <textarea class="config-editor" id="config-editor" spellcheck="false"></textarea>
+        <div style="margin-top:8px; display:flex; justify-content:flex-end; gap:8px;">
+          <button class="btn btn-secondary btn-sm" onclick="loadConfig()">Discard Changes</button>
+          <button class="btn btn-primary" onclick="saveConfig()">Save Config</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Webhooks
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-webhooks">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Webhooks</div>
+          <div class="page-subtitle">Outbound events · inbound third-party integration · HMAC-signed</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary btn-sm" onclick="loadWebhookEvents()">⬡ Event Catalogue</button>
+          <button class="btn btn-secondary btn-sm" onclick="loadWebhooks()">⟳</button>
+        </div>
+      </div>
+
+      <div class="card mb-16">
+        <div class="card-title">Register Outbound Webhook</div>
+        <div style="display:grid; grid-template-columns: 1fr 2fr 1fr 1fr auto; gap:8px; align-items:flex-end;">
+          <div>
+            <label class="form-label">Name</label>
+            <input class="form-input" id="wh-name" placeholder="my-hook">
+          </div>
+          <div>
+            <label class="form-label">URL</label>
+            <input class="form-input" id="wh-url" placeholder="https://hooks.example.com/…">
+          </div>
+          <div>
+            <label class="form-label">Events (comma-sep or *)</label>
+            <input class="form-input" id="wh-events" placeholder="* or remote_changed,sync_complete">
+          </div>
+          <div>
+            <label class="form-label">HMAC Secret</label>
+            <input class="form-input" id="wh-secret" placeholder="optional signing secret" type="password">
+          </div>
+          <button class="btn btn-primary" onclick="addWebhook()">Add</button>
+        </div>
+      </div>
+
+      <div class="card mb-16">
+        <div class="card-title">Registered Webhooks</div>
+        <div id="webhooks-table"><div class="empty-state"><div class="spinner"></div></div></div>
+      </div>
+
+      <div class="card mb-16" id="webhook-events-card" style="display:none">
+        <div class="card-title">Event Catalogue <button class="btn btn-secondary btn-sm" style="float:right" onclick="document.getElementById('webhook-events-card').style.display='none'">✕</button></div>
+        <div id="webhook-events-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Inbound Providers
+          <span class="muted" style="font-size:11px; font-weight:normal; margin-left:8px">
+            POST /api/inbound/:provider — receives GitHub, Stripe, Slack, custom webhooks
+          </span>
+        </div>
+        <div id="inbound-providers"><div class="empty-state"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Plugins
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-plugins">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Plugins</div>
+          <div class="page-subtitle">Modular event handlers · drop .rb files into ~/.dotforge/plugins/</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary btn-sm" onclick="loadPlugins()">⟳ Refresh</button>
+        </div>
+      </div>
+      <div class="card mb-16">
+        <div class="card-title">Plugin Authoring</div>
+        <pre class="code-block"># ~/.dotforge/plugins/my_plugin.rb
+module DotForge::Plugins
+  class MyPlugin &lt; Base
+    def on_remote_changed(files) = log(:info, "Remote: #{files.join(', ')}")
+    def on_sync_complete(result) = nil  # fired after every successful pull
+    def on_tag(tag_name)         = nil  # fired when a new tag is created
+    def on_bootstrap(step)       = nil  # fired per bootstrap step
+  end
+end</pre>
+      </div>
+      <div id="plugins-content">
+        <div id="plugins-list"><div class="empty-state"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Machines
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-machines">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Machines</div>
+          <div class="page-subtitle">All hosts that have run DotForge</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary btn-sm" onclick="loadMachines()">⟳ Refresh</button>
+        </div>
+      </div>
+      <div class="card">
+        <div id="machines-table"><div class="empty-state"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Notifications
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-notifications">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Notifications</div>
+          <div class="page-subtitle">Desktop alerts sent — macOS dialogs · Linux zenity · action history</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary btn-sm" onclick="loadNotifications()">⟳ Refresh</button>
+        </div>
+      </div>
+      <div class="card">
+        <div id="notifications-list"><div class="empty-state"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Features  (feature flag control panel)
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-features">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Features</div>
+          <div class="page-subtitle">Toggle capabilities at runtime · changes persist in KV store · no restart required</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-secondary btn-sm" onclick="loadFeatures()">⟳ Refresh</button>
+        </div>
+      </div>
+
+      <div class="card mb-16">
+        <div class="card-title">About Feature Flags</div>
+        <div class="feature-info">
+          <p>Feature flags control which routes, nav items, and API endpoints are active.
+          Changes here take effect immediately and persist across restarts via the KV store.</p>
+          <p>Priority order: <span class="badge-amber">runtime (KV)</span> overrides
+          <span class="badge-amber">config YAML</span> overrides
+          <span class="badge-amber">default</span>.</p>
+          <p>Reset a flag to return it to its config/default value.
+          CLI: <code class="inline-code">dotforge feature enable &lt;name&gt;</code></p>
+        </div>
+      </div>
+
+      <div class="card mb-16">
+        <div class="card-title">Flags</div>
+        <div id="features-grid"><div class="empty-state"><div class="spinner"></div></div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Loaded Routes</div>
+        <div id="routes-table"><div class="empty-state"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         Rubox WASM
+    ═══════════════════════════════════════════════════════════════════ -->
+    <div class="page" id="page-rubox">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Rubox · Ruby WASM</div>
+          <div class="page-subtitle">Ruby in the browser — experimental WebAssembly playground</div>
+        </div>
+        <div class="page-actions">
+          <a href="https://rubox.vercel.app/" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">↗ Open Direct</a>
+        </div>
+      </div>
+
+      <div class="rubox-disclaimer">
+        ⚠  Rubox is an experimental Ruby WASM playground (rubox.vercel.app). It runs real Ruby in
+        the browser via WebAssembly + Web Workers. Large initial load (~10–30s), slower than native,
+        limited I/O. Useful for testing config snippets or quick Ruby prototyping.
+        This feature is <strong>off by default</strong> — enable it on the
+        <a href="#" onclick="navigate('features')">Features page</a>.
+      </div>
+
+      <div id="rubox-disabled-msg" style="display:none">
+        <div class="card" style="text-align:center; padding:40px">
+          <div style="font-size:32px; margin-bottom:12px">💎</div>
+          <div style="margin-bottom:8px">Rubox feature is <strong>disabled</strong></div>
+          <button class="btn btn-primary" onclick="enableFeature('rubox')">Enable Rubox</button>
+        </div>
+      </div>
+
+      <div class="rubox-container" id="rubox-container">
+        <div class="rubox-loading" id="rubox-loading">
+          <div class="spinner"></div>
+          <div>Loading Rubox WASM runtime…</div>
+          <div class="muted" style="font-size:10px">May take 10–30s on first load</div>
+        </div>
+        <iframe
+          id="rubox-frame"
+          src="about:blank"
+          title="Rubox Ruby WASM Playground"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          loading="lazy"
+        ></iframe>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<!-- Toast container -->
+<div id="toast-container"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/js/dotforge.js"></script>
+</body>
+</html>

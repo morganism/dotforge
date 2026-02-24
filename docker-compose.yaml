@@ -1,8 +1,82 @@
-version: '3.8'
+name: dotforge
+
 services:
-  app:
-    build: .
+  # ── DotForge daemon + web UI ────────────────────────────────────────────────
+  dotforge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: dotforge:latest
+    container_name: dotforge
+    restart: unless-stopped
+
+    environment:
+      DOTFORGE_PORT:   "${DOTFORGE_PORT:-4567}"
+      DOTFORGE_HOST:   "0.0.0.0"
+      DOTFORGE_DB:     "/data/dotforge.db"
+      DOTFORGE_CONFIG: "/data/dotforge.yml"
+      # Git identity for auto-commits
+      GIT_AUTHOR_NAME:     "${GIT_AUTHOR_NAME:-DotForge}"
+      GIT_AUTHOR_EMAIL:    "${GIT_AUTHOR_EMAIL:-dotforge@localhost}"
+      GIT_COMMITTER_NAME:  "${GIT_AUTHOR_NAME:-DotForge}"
+      GIT_COMMITTER_EMAIL: "${GIT_AUTHOR_EMAIL:-dotforge@localhost}"
+
     ports:
-      - "4567:4567"
+      # Bind to localhost only by default — put nginx/caddy in front for TLS
+      - "${DOTFORGE_BIND:-127.0.0.1}:${DOTFORGE_PORT:-4567}:4567"
+
     volumes:
-      - ./app_data:/app_data  # example of a volume mount
+      # Persistent DotForge data (DB, config, logs, PID)
+      - dotforge-data:/data
+      # Mount your dotfiles repo (read-write for sync)
+      - type: bind
+        source: "${DOTFILES_PATH:-${HOME}/dotfiles}"
+        target: /home/dotforge/dotfiles
+        read_only: false
+      # Mount SSH keys read-only so DotForge can push/pull via SSH
+      - type: bind
+        source: "${HOME}/.ssh"
+        target: /home/dotforge/.ssh
+        read_only: true
+      # Mount git config
+      - type: bind
+        source: "${HOME}/.gitconfig"
+        target: /home/dotforge/.gitconfig
+        read_only: true
+
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:4567/api/health"]
+      interval: 30s
+      timeout:  5s
+      retries:  3
+      start_period: 15s
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ── Optional: nginx reverse proxy (TLS termination) ─────────────────────────
+  # Uncomment to run behind nginx with a self-signed cert.
+  # Replace server_name and cert paths for production.
+  #
+  # nginx:
+  #   image: nginx:alpine
+  #   container_name: dotforge-nginx
+  #   restart: unless-stopped
+  #   depends_on: [dotforge]
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./nginx.conf:/etc/nginx/conf.d/dotforge.conf:ro
+  #     - ./certs:/etc/ssl/certs:ro
+  #   profiles: [nginx]
+
+volumes:
+  dotforge-data:
+    driver: local
+    labels:
+      com.dotforge.description: "DotForge persistent data — DB, config, logs"

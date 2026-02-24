@@ -3,15 +3,29 @@ source 'https://rubygems.org'
 
 ruby '>= 3.0'
 
-gem 'sinatra',       '~> 4.0'
+# ── Web ───────────────────────────────────────────────────────────────────
+gem 'sinatra',        '~> 4.0'
 gem 'sinatra-contrib','~> 4.0'
-gem 'puma',          '~> 6.0'
-gem 'sqlite3',       '~> 2.0'
-gem 'faraday',       '~> 2.0'   # HTTP for webhooks
-gem 'listen',        '~> 3.9'   # Filesystem watching
-gem 'chronic',       '~> 0.10'  # Natural language time parsing
-gem 'git',           '~> 2.0'   # Git operations
-gem 'tty-command',   '~> 0.10'  # Shell command runner
+gem 'puma',           '~> 6.0'
+
+# ── Data ──────────────────────────────────────────────────────────────────
+gem 'sqlite3',        '~> 2.0'
+
+# ── HTTP ──────────────────────────────────────────────────────────────────
+gem 'faraday',        '~> 2.0'   # CLI → daemon HTTP client + outbound webhooks
+gem 'faraday-retry',  '~> 2.0'   # Retry middleware for Faraday
+
+# ── CLI ───────────────────────────────────────────────────────────────────
+gem 'thor',           '~> 1.3'   # CLI framework
+gem 'pastel',         '~> 0.8'   # Coloured terminal output
+gem 'tty-table',      '~> 0.12'  # Terminal tables
+gem 'tty-spinner',    '~> 0.9'   # Spinners for long operations
+gem 'tty-prompt',     '~> 0.23'  # Interactive prompts
+
+# ── Utilities ─────────────────────────────────────────────────────────────
+gem 'listen',         '~> 3.9'   # Filesystem watching
+gem 'chronic',        '~> 0.10'  # Natural language time parsing
+gem 'tty-command',    '~> 0.10'  # Shell command runner
 gem 'rake'
 
 group :development do

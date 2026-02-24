@@ -1,19 +1,11 @@
-require 'sinatra'
+# frozen_string_literal: true
+# app.rb — Root entry point. Delegates entirely to dotforge/.
+#
+# This file exists so the repo root looks like a normal Ruby app to
+# hosting tooling (Heroku, Render, Fly.io, etc.) while all real logic
+# lives in the dotforge/ subdirectory.
 
-get '/' do
-  'Hello, World!'
-end
+DOTFORGE_ROOT = File.expand_path('dotforge', __dir__)
+$LOAD_PATH.unshift(File.join(DOTFORGE_ROOT, 'lib'))
 
-get '/health' do
-  routes = Sinatra::Application.routes['GET'].map { |r| r[0] }
-  
-  health_data = {
-    status: "OK",
-    #uptime: (Time.now - settings.start_time).round(2),
-    verified_routes: routes,
-    timestamp: Time.now
-  }
-
-  content_type :json
-  health_data.to_json
-end
+require File.join(DOTFORGE_ROOT, 'dotforge')

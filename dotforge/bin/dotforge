@@ -1,0 +1,277 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+# bin/dotforge — DotForge CLI entry point
+#
+# Design: GitHub CLI style — rich subcommands, colour, tables, streaming.
+#
+# Usage:
+#   dotforge daemon start [--foreground]
+#   dotforge daemon stop
+#   dotforge daemon status
+#   dotforge daemon log [-f]
+#   dotforge sync status
+#   dotforge sync pull [files...]
+#   dotforge sync diff [file]
+#   dotforge sync history
+#   dotforge feature list
+#   dotforge feature enable rubox
+#   dotforge feature disable rubox
+#   dotforge tag create [comment]
+#   dotforge tag list
+#   dotforge tag push
+#   dotforge webhook list
+#   dotforge webhook add NAME URL --events sync_complete,tag_created --secret s3cr3t
+#   dotforge webhook ping ID
+#   dotforge webhook events
+#   dotforge config show
+#   dotforge config edit
+#   dotforge config get git.repo
+#   dotforge plugin list
+#   dotforge plugin enable slack
+#   dotforge status
+#   dotforge logs [-n 50] [-f]
+#   dotforge kv get KEY
+#   dotforge kv set KEY VALUE
+#   dotforge bootstrap run [--dry-run]
+
+lib = File.expand_path('../lib', __dir__)
+$LOAD_PATH.unshift(lib) unless $LOAD_PATH.include?(lib)
+
+require 'thor'
+require 'pastel'
+require 'json'
+require 'time'
+
+# Bootstrap enough to get VERSION without loading the full app
+module DotForge
+  VERSION = '2.0.0' unless defined?(VERSION)
+end
+
+require_relative '../lib/daemon'
+require_relative '../lib/api_client'
+require_relative '../lib/cli/base'
+require_relative '../lib/cli/daemon_cli'
+require_relative '../lib/cli/subcommands'
+
+module DotForge
+  module CLI
+    # ── Top-level commands ───────────────────────────────────────────────────
+    class BootstrapCLI < Base
+      namespace :bootstrap
+      desc 'list', 'Preview bootstrap steps'
+      def list
+        handle_errors { with_daemon do
+          steps = client.bootstrap_steps
+          return json_out(steps) if options[:json]
+          steps.each_with_index do |s, i|
+            os = Array(s['os']).join(', ')
+            say "  #{dim("#{(i+1).to_s.rjust(2)}.")} #{bold(s['name'])} #{dim("[#{s['type']}]")} #{os.empty? || os == '*' ? '' : c.cyan(os)}"
+          end
+        end }
+      end
+
+      desc 'run', 'Run bootstrap on this machine'
+      option :dry_run, type: :boolean, default: false, aliases: '-n', desc: 'Dry run (no changes)'
+      def run
+        handle_errors { with_daemon do
+          msg = options[:dry_run] ? 'Dry run preview:' : 'Running bootstrap...'
+          say "\n#{bold(msg)}\n"
+
+          resp = Faraday.new.post("http://#{options[:host]}:#{options[:port]}/api/bootstrap/run",
+            JSON.generate(dry_run: options[:dry_run]),
+            'Content-Type' => 'application/json'
+          )
+
+          resp.body.each_line do |line|
+            next unless line.start_with?('data: ')
+            begin
+              result = JSON.parse(line[6..])
+              if result['done']
+                st = result['summary'] || {}
+                say "\n#{bold('Summary:')} #{success(st['passed'].to_i.to_s)} passed, " \
+                    "#{dim(st['skipped'].to_i.to_s)} skipped, " \
+                    "#{st['failed'].to_i > 0 ? error(st['failed'].to_s) : dim('0')} failed"
+              else
+                icon = { 'passed' => success('✓'), 'failed' => error('✗'),
+                         'skipped' => dim('—'), 'dry_run' => c.cyan('◈') }[result['status']] || '○'
+                say "  #{icon} #{result['name']}"
+                say "    #{dim(result['output'])}" if result['output'] && !result['output'].empty?
+                say "    #{error(result['error'])}"  if result['error']  && !result['error'].empty?
+              end
+            rescue JSON::ParserError; end
+          end
+        end }
+      end
+    end
+
+    # ── Logs command ─────────────────────────────────────────────────────────
+    class LogsCLI < Base
+      namespace :logs
+      desc 'tail', 'Show recent log entries'
+      option :limit,     type: :numeric, default: 50,  aliases: '-n'
+      option :level,     type: :string,                aliases: '-l', desc: 'Filter by level (INFO/WARN/ERROR)'
+      option :component, type: :string,                aliases: '-c', desc: 'Filter by component'
+      option :follow,    type: :boolean, default: false, aliases: '-f', desc: 'Follow (poll every 2s)'
+      def tail
+        handle_errors { with_daemon do
+          render_logs = lambda do
+            rows = client.logs(limit: options[:limit], level: options[:level], component: options[:component])
+            return if rows.empty?
+            rows.reverse.each do |r|
+              ts_val = begin; Time.parse(r['time']).strftime('%H:%M:%S'); rescue; r['time']; end
+              ts   = dim(ts_val)
+              lvl  = case r['level']
+                     when 'ERROR' then error('ERR ')
+                     when 'WARN'  then warning('WRN ')
+                     when 'INFO'  then info('INF ')
+                     else dim('DBG ')
+                     end
+              comp = c.cyan((r['component'] || '').ljust(16))
+              msg  = r['message']
+              say "#{ts} #{lvl} #{comp} #{msg}"
+            end
+          end
+
+          if options[:follow]
+            loop do
+              system('clear')
+              render_logs.call
+              sleep 2
+            end
+          else
+            render_logs.call
+          end
+        end }
+      end
+    end
+
+    # ── KV command ────────────────────────────────────────────────────────────
+    class KvCLI < Base
+      namespace :kv
+      desc 'get KEY', 'Get a KV value'
+      def get(key)
+        handle_errors { with_daemon do
+          result = client.kv_get(key)
+          options[:json] ? json_out(result) : say(result['value'].inspect)
+        end }
+      end
+
+      desc 'set KEY VALUE', 'Set a KV value'
+      option :ttl, type: :numeric, desc: 'TTL in seconds'
+      def set(key, value)
+        handle_errors { with_daemon do
+          # Auto-parse value as JSON if possible
+          parsed = JSON.parse(value) rescue value
+          client.kv_set(key, parsed)
+          say_ok "#{key} = #{parsed.inspect}"
+        end }
+      end
+
+      desc 'delete KEY', 'Delete a KV entry'
+      def delete(key)
+        handle_errors { with_daemon do
+          client.kv_delete(key)
+          say_ok "Deleted #{key}"
+        end }
+      end
+
+      desc 'list [PREFIX]', 'List keys'
+      def list(prefix = nil)
+        handle_errors { with_daemon do
+          result = client.get('/api/kv', params: { prefix: prefix }.compact)
+          keys = result.is_a?(Hash) ? result['keys'] : []
+          return say(dim('(empty)')) if keys.empty?
+          keys.each { |k| say "  #{dim('·')} #{k}" }
+        end }
+      end
+    end
+
+    # ── Root CLI ──────────────────────────────────────────────────────────────
+    class Root < Base
+      # Register subcommands
+      desc 'daemon SUBCOMMAND', 'Manage daemon process (start/stop/restart/status/log)'
+      subcommand 'daemon', DaemonCLI
+
+      desc 'sync SUBCOMMAND', 'Git sync operations (status/pull/fetch/diff/history)'
+      subcommand 'sync', SyncCLI
+
+      desc 'feature SUBCOMMAND', 'Toggle feature flags (list/enable/disable/reset)'
+      subcommand 'feature', FeatureCLI
+
+      desc 'tag SUBCOMMAND', 'Timestamped snapshots (create/list/push)'
+      subcommand 'tag', TagCLI
+
+      desc 'webhook SUBCOMMAND', 'Webhook management (list/add/delete/ping/events/logs)'
+      subcommand 'webhook', WebhookCLI
+
+      desc 'config SUBCOMMAND', 'Configuration (show/edit/get/reload/path)'
+      subcommand 'config', ConfigCLI
+
+      desc 'plugin SUBCOMMAND', 'Plugin management (list/enable/disable/toggle)'
+      subcommand 'plugin', PluginCLI
+
+      desc 'bootstrap SUBCOMMAND', 'Machine bootstrap (list/run [--dry-run])'
+      subcommand 'bootstrap', BootstrapCLI
+
+      desc 'logs SUBCOMMAND', 'Log viewer (tail [-f] [-n N] [-l LEVEL])'
+      subcommand 'logs', LogsCLI
+
+      desc 'kv SUBCOMMAND', 'Key-value store (get/set/delete/list)'
+      subcommand 'kv', KvCLI
+
+      # ── Top-level shortcuts ────────────────────────────────────────────────
+      desc 'status', 'Quick status — daemon + git + features'
+      def status
+        handle_errors do
+          daemon_st = DotForge::Daemon.status
+          c_self    = paint
+
+          # Banner
+          say "\n#{amber('⬡')} #{bold('DotForge')} #{dim('v' + DotForge::VERSION)}\n"
+
+          # Daemon line
+          if daemon_st[:running]
+            say "  #{success('●')} Daemon running  PID #{daemon_st[:pid]}  port #{daemon_st[:port]}  up #{daemon_st[:uptime_h] || '?'}"
+          else
+            say "  #{error('○')} Daemon stopped — run: #{info('dotforge daemon start')}"
+            return
+          end
+
+          begin
+            st  = client.status
+            git = st.dig('engine', 'git') || {}
+            flags = st['features'] || {}
+
+            say "  #{dim('─' * 48)}"
+            say "  Branch:   #{info(git['branch'] || '?')}"
+            say "  Remote:   #{git['remote_ahead'] ? warning('⬆ ahead') : success('✓ up to date')}"
+            say "  Local:    #{git['local_changed'] ? warning('● changes') : success('✓ clean')}"
+
+            say "  #{dim('─' * 48)}"
+            say "  Features:"
+            flags.each do |name, on|
+              say "    #{bool_badge(on)} #{name}"
+            end
+          rescue DotForge::APIClient::NotRunningError
+            say warning("  Cannot reach API — daemon may still be starting")
+          end
+
+          say ""
+        end
+      end
+
+      desc 'version', 'Print version'
+      def version
+        say "dotforge #{DotForge::VERSION}"
+      end
+
+      map %w[--version -v] => :version
+    end
+  end
+end
+
+# ── Config for Faraday (used in bootstrap run) ─────────────────────────────
+require 'faraday'
+require 'faraday/retry'
+
+DotForge::CLI::Root.start(ARGV)
