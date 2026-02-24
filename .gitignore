@@ -55,3 +55,47 @@ build-iPhoneSimulator/
 
 # Used by RuboCop. Remote config files pulled in from inherit_from directive.
 # .rubocop-https?--*
+
+# Claude's clobber job
+
+# Bundler
+/.bundle
+/vendor/bundle
+Gemfile.lock
+dotforge/Gemfile.lock
+
+# Dotforge runtime
+*.db
+*.pid
+*.log
+~/.dotforge/
+
+# Ruby
+*.gem
+*.rbc
+.ruby-version
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Editor
+*.swp
+*.swo
+*~
+.vim/
+.vscode/
+.idea/
+
+# Docker
+.docker/
+
+# Env
+.env
+.env.local
+.env.*.local
